@@ -3,6 +3,7 @@ import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.graphics.Point;
+import android.graphics.drawable.GradientDrawable;
 import android.hardware.display.*;
 import android.media.*;
 import android.media.projection.*;
@@ -24,6 +25,59 @@ public class Rxz {
     static void toast(Context c, String s) { Toast.makeText(c, s, Toast.LENGTH_LONG).show(); }
     static AlertDialog.Builder dialog(Context c) {
         return new AlertDialog.Builder(c, android.R.style.Theme_DeviceDefault_Dialog_Alert);
+    }
+
+    static void glass(Activity a, String title, String[] names, Runnable[] actions, boolean cancel) {
+        float dp = a.getResources().getDisplayMetrics().density;
+        Dialog d = new Dialog(a, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (16 * dp);
+        box.setPadding(pad, pad, pad, pad);
+        TextView head = new TextView(a);
+        head.setText(title);
+        head.setTextColor(0xffffffff);
+        head.setTextSize(18);
+        head.setGravity(Gravity.CENTER);
+        box.addView(head);
+        for (int i = 0; i < names.length; i++) {
+            final Runnable r = actions[i];
+            TextView t = new TextView(a);
+            t.setText(names[i]);
+            t.setTextColor(0xffffffff);
+            t.setTextSize(15);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(pad, (int) (11 * dp), pad, (int) (11 * dp));
+            t.setBackground(shape(0x33ffffff, 24 * dp, dp));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = (int) (10 * dp);
+            box.addView(t, lp);
+            t.setOnClickListener(v -> { if (cancel) d.dismiss(); r.run(); });
+        }
+        ScrollView scroll = new ScrollView(a);
+        scroll.addView(box);
+        d.setContentView(scroll);
+        d.setCancelable(cancel);
+        d.setOnCancelListener(x -> a.finish());
+        Window w = d.getWindow();
+        w.setBackgroundDrawable(shape(0x66202a38, 28 * dp, dp));
+        w.setDimAmount(0.25f);
+        if (Build.VERSION.SDK_INT >= 31) {
+            w.setBackgroundBlurRadius((int) (30 * dp));
+            w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+            WindowManager.LayoutParams p = w.getAttributes();
+            p.setBlurBehindRadius((int) (8 * dp));
+            w.setAttributes(p);
+        }
+        d.show();
+        w.setLayout((int) (280 * dp), -2);
+    }
+    static GradientDrawable shape(int color, float radius, float dp) {
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            new int[]{color + 0x22000000, color});
+        g.setCornerRadius(radius);
+        g.setStroke((int) Math.max(1, dp), 0x66ffffff);
+        return g;
     }
 
     public static void addMenu(Context c, LinearLayout parent) {
@@ -50,14 +104,17 @@ public class Rxz {
                     .setPositiveButton("TUTUP", null).setOnDismissListener(d -> finish()).show();
                 return;
             }
+            Runnable[] act = new Runnable[4];
             final int[] r = {720, 1080, 1440, 2160};
-            dialog(this).setTitle("RXZ RECORD")
-                .setItems(new String[]{"720p", "1080p", "2K", "4K"}, (d, i) -> {
-                    res = r[i];
+            for (int i = 0; i < 4; i++) {
+                final int q = r[i];
+                act[i] = () -> {
+                    res = q;
                     if (checkSelfPermission("android.permission.RECORD_AUDIO") == PackageManager.PERMISSION_GRANTED) capture();
                     else requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, 1);
-                })
-                .setOnCancelListener(d -> finish()).show();
+                };
+            }
+            glass(this, "RXZ RECORD", new String[]{"720p", "1080p", "2K", "4K"}, act, true);
         }
         protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); b.putInt("res", res); }
         void capture() {
@@ -251,25 +308,8 @@ public class Rxz {
         protected void onCreate(Bundle b) {
             super.onCreate(b);
             File f = new File(getIntent().getStringExtra("file"));
-            LinearLayout l = new LinearLayout(this);
-            l.setOrientation(LinearLayout.VERTICAL);
-            add(l, "SIMPAN DI GGMP", () -> {
-                File dir = new File(getExternalFilesDir(null), "Rekaman");
-                dir.mkdirs();
-                done(f.renameTo(new File(dir, f.getName())), "Tersimpan di GGMP");
-            });
-            add(l, "SIMPAN KE GALLERY", () -> gallery(f));
-            add(l, "HAPUS", () -> done(f.delete(), "Rekaman dihapus"));
-            add(l, "TUTUP", this::finish);
-            ScrollView s = new ScrollView(this);
-            s.addView(l);
-            dialog(this).setTitle("Rekaman selesai").setView(s).setCancelable(false).show();
-        }
-        void add(LinearLayout l, String text, Runnable r) {
-            Button btn = new Button(this);
-            btn.setText(text);
-            btn.setOnClickListener(v -> r.run());
-            l.addView(btn);
+            glass(this, "Rekaman selesai", new String[]{"SIMPAN KE GALLERY", "HAPUS", "TUTUP"},
+                new Runnable[]{() -> gallery(f), () -> done(f.delete(), "Rekaman dihapus"), this::finish}, false);
         }
         void done(boolean ok, String message) {
             toast(this, ok ? message : "Gagal");
