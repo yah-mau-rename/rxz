@@ -13,7 +13,7 @@ public class Gfx {
     static List<String> apps() {
         Set<String> set = null;
         try {
-            Object kv = Class.forName("com.tencent.mmkv.MMKV").getMethod("B", String.class).invoke(null, "MainApplication");
+            Object kv = Class.forName("com.tencent.mmkv.MMKV").getMethod("z0", String.class).invoke(null, "MainApplication");
             set = read((SharedPreferences) kv);
         } catch (Exception e) { android.util.Log.e("RXZ", "mmkv", e); }
         if (set == null) {
