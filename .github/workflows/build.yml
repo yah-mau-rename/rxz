@@ -11,7 +11,7 @@ jobs:
           JAR=$(ls -d $ANDROID_HOME/platforms/android-*/ | sort -V | tail -1)android.jar
           D8=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)d8
           mkdir obj out
-          javac --release 8 -encoding utf-8 -classpath $JAR -d obj Rxz.java
+          javac --release 8 -encoding utf-8 -classpath $JAR -d obj *.java
           $D8 --min-api 24 --lib $JAR --output out $(find obj -name '*.class')
           mv out/classes.dex out/classes8.dex
       - uses: actions/upload-artifact@v4
