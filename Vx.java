@@ -179,11 +179,15 @@ public class Vx {
                         boolean down = code < keys().length && keys()[code];
                         boolean accent = code == 41 || code == 40 || code == 44;
                         boolean dark = black != accent;
-                        p.setColor(down ? 0xff3d8bff : dark ? 0xff2a2b2e : 0xfff7f7f5);
-                        float d = down ? u * .06f : 0;
+                        float d = down ? u * .10f : 0;
+                        if (!down) { // sisi bawah keycap (kedalaman)
+                            p.setColor(dark ? 0xff000000 : 0xff9a9c9a);
+                            cv.drawRoundRect(x + u * .04f, y + u * .14f, x + w - u * .04f, y + u * 1.06f, u * .14f, u * .14f, p);
+                        }
+                        p.setColor(down ? 0xff4da3ff : dark ? 0xff2a2b2e : 0xfff7f7f5);
                         cv.drawRoundRect(x + u * .04f, y + u * .04f + d, x + w - u * .04f, y + u * .96f + d, u * .14f, u * .14f, p);
                         String s = names[n++];
-                        p.setColor(down || dark ? 0xffeeeeee : 0xff333333);
+                        p.setColor(down ? 0xff000000 : dark ? 0xffeeeeee : 0xff333333);
                         p.setTextSize(u * (s.length() > 1 ? .26f : .38f));
                         if (!s.equals("_")) cv.drawText(s, x + w / 2, y + u * .62f + d, p);
                     }
