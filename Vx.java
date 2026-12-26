@@ -60,6 +60,7 @@ public class Vx {
                 int pick = pref.getInt("sw", -1) == n ? -1 : n;
                 pref.edit().putInt("sw", pick).apply();
                 load(pick);
+                if (pick >= 0) listen();
                 play();
                 paint(b);
             });
@@ -158,15 +159,73 @@ public class Vx {
             public void run() {
                 boolean changed = false;
                 for (int i = 0; i < Math.min(keys.length, 256); i++) {
-                    if (keys[i] == last[i]) continue;
-                    if (keys[i]) play();
-                    last[i] = keys[i];
+                    boolean now = keys[i] || ev[i];
+                    if (now == last[i]) continue;
+                    if (now) play();
+                    last[i] = now;
                     changed = true;
                 }
                 if (changed && board != null) board.invalidate();
                 h.postDelayed(this, 10);
             }
         });
+    }
+
+    // Baca keyboard fisik lewat Shizuku, termasuk saat sedang mengetik di chat.
+    // Data hanya dipakai untuk menyalakan keycap; tidak disimpan atau dikirim ke luar HP.
+    static final boolean[] ev = new boolean[256];
+    static java.net.ServerSocket server;
+    // pasangan {kode Linux, kode HID}
+    static final int[] MAP = {1,41, 2,30, 3,31, 4,32, 5,33, 6,34, 7,35, 8,36, 9,37, 10,38, 11,39, 12,45, 13,46,
+        14,42, 15,43, 16,20, 17,26, 18,8, 19,21, 20,23, 21,28, 22,24, 23,12, 24,18, 25,19, 26,47, 27,48, 28,40,
+        29,224, 30,4, 31,22, 32,7, 33,9, 34,10, 35,11, 36,13, 37,14, 38,15, 39,51, 40,52, 41,53, 42,225, 43,49,
+        44,29, 45,27, 46,6, 47,25, 48,5, 49,17, 50,16, 51,54, 52,55, 53,56, 54,229, 56,226, 57,44, 58,57,
+        59,58, 60,59, 61,60, 62,61, 63,62, 64,63, 65,64, 66,65, 67,66, 68,67, 87,68, 88,69, 97,228, 100,230,
+        102,74, 103,82, 104,75, 105,80, 106,79, 107,77, 108,81, 109,78, 110,73, 111,76, 125,227};
+
+    static long asked;
+
+    static void listen() {
+        if (SystemClock.uptimeMillis() - asked < 60000) return;
+        asked = SystemClock.uptimeMillis();
+        try {
+            if (server == null) {
+                server = new java.net.ServerSocket(0, 16, java.net.InetAddress.getByName("127.0.0.1"));
+                new Thread(() -> {
+                    while (true) {
+                        try {
+                            java.net.Socket s = server.accept();
+                            new Thread(() -> read(s)).start();
+                        } catch (Exception e) { return; }
+                    }
+                }).start();
+            }
+            String cmd = "pkill -f '^cat /dev/input/event'; for f in /dev/input/event*; do if getevent -p $f | grep -qw 001e; then "
+                + "(cat $f | toybox nc 127.0.0.1 " + server.getLocalPort() + " >/dev/null 2>&1 &); fi; done";
+            java.lang.reflect.Constructor<?> make = Class.forName("com.zjx.gamebox.GrafikPanel$Cmd")
+                .getDeclaredConstructor(String.class);
+            make.setAccessible(true);
+            new Thread((Runnable) make.newInstance(cmd)).start();
+        } catch (Exception e) {
+            android.util.Log.e("RXZ", "listen", e);
+        }
+    }
+
+    static void read(java.net.Socket s) {
+        int size = Build.SUPPORTED_64_BIT_ABIS.length > 0 ? 24 : 16;
+        byte[] b = new byte[size];
+        try (java.io.DataInputStream in = new java.io.DataInputStream(s.getInputStream())) {
+            while (true) {
+                in.readFully(b);
+                java.nio.ByteBuffer d = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                int type = d.getShort(size - 8), code = d.getShort(size - 6), value = d.getInt(size - 4);
+                if (type != 1) continue;
+                for (int i = 0; i < MAP.length; i += 2)
+                    if (MAP[i] == code) ev[MAP[i + 1]] = value != 0;
+            }
+        } catch (Exception e) {
+            java.util.Arrays.fill(ev, false);
+        }
     }
 
     static void show(boolean on) {
@@ -182,7 +241,8 @@ public class Vx {
         lp.gravity = Gravity.TOP | Gravity.LEFT;
         lp.x = pref.getInt("x", 40);
         lp.y = pref.getInt("y", 40);
-        lp.alpha = 0.8f;
+        lp.alpha = 1f;
+        listen();
         board = new Board(ctx);
         try { wm.addView(board, lp); }
         catch (Exception e) { board = null; Toast.makeText(ctx, "Izin overlay belum aktif", Toast.LENGTH_LONG).show(); }
@@ -241,7 +301,7 @@ public class Vx {
                     int code = (int) k[0];
                     float w = k[1] * u;
                     if (code != 0) {
-                        boolean down = code < keys().length && keys()[code];
+                        boolean down = code < 256 && last[code];
                         boolean accent = code == 41 || code == 40 || code == 44;
                         boolean dark = black != accent;
                         float d = down ? u * .10f : 0;
