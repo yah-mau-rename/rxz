@@ -1,0 +1,227 @@
+package com.rxz.record;
+import android.content.*;
+import android.graphics.*;
+import android.media.*;
+import android.os.*;
+import android.util.Base64;
+import android.view.*;
+import android.widget.*;
+
+public class Vx {
+    static Context ctx;
+    static SharedPreferences pref;
+    static Board board;
+    static WindowManager.LayoutParams lp;
+    static boolean[] keys, last = new boolean[256];
+    static AudioTrack[] tracks;
+    static int sw = -1, next;
+    static boolean edit, running;
+    static final Handler h = new Handler(Looper.getMainLooper());
+
+    static void menu(Context c, LinearLayout parent) {
+        ctx = c.getApplicationContext();
+        pref = ctx.getSharedPreferences("rxz_vx", 0);
+        LinearLayout row = new LinearLayout(c);
+        row.addView(button(c, () -> "VORTEX MONO V2 " + (board != null ? "●" : "○"), () -> show(board == null)));
+        row.addView(button(c, () -> "EDITOR " + (edit ? "●" : "○"), () -> setEdit(!edit)));
+        row.addView(button(c, () -> "HITAM " + (pref.getBoolean("black", false) ? "●" : "○"), () -> {
+            pref.edit().putBoolean("black", !pref.getBoolean("black", false)).apply();
+            if (board != null) board.invalidate();
+        }));
+        parent.addView(row);
+        parent.addView(button(c, () -> "SUARA KEYBOARD: " + (pref.getInt("sw", -1) < 0 ? "OFF" : Snd.NAMES[pref.getInt("sw", -1)] + " SWITCH"), () -> {
+            int n = pref.getInt("sw", -1) + 1;
+            if (n >= Snd.NAMES.length) n = -1;
+            pref.edit().putInt("sw", n).apply();
+            load(n);
+            play();
+        }));
+        load(pref.getInt("sw", -1));
+        start();
+    }
+
+    interface Text { String get(); }
+
+    static TextView button(Context c, Text text, Runnable action) {
+        TextView t = new TextView(c);
+        t.setTextColor(0xffffffff);
+        t.setTextSize(14);
+        t.setPadding(0, 22, 48, 22);
+        t.setText(text.get());
+        t.setOnClickListener(v -> { action.run(); t.setText(text.get()); });
+        return t;
+    }
+
+    static void load(int n) {
+        if (n == sw) return;
+        if (tracks != null) for (AudioTrack t : tracks) t.release();
+        tracks = null;
+        sw = n;
+        if (n < 0) return;
+        String[] data = Snd.get(n);
+        tracks = new AudioTrack[data.length];
+        for (int i = 0; i < data.length; i++) {
+            byte[] pcm = Base64.decode(data[i], Base64.DEFAULT);
+            tracks[i] = new AudioTrack(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).build(),
+                new AudioFormat.Builder().setSampleRate(44100).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build(),
+                pcm.length, AudioTrack.MODE_STATIC, AudioManager.AUDIO_SESSION_ID_GENERATE);
+            tracks[i].write(pcm, 0, pcm.length);
+        }
+    }
+
+    static void play() {
+        if (tracks == null) return;
+        AudioTrack t = tracks[next++ % tracks.length];
+        t.stop();
+        t.reloadStaticData();
+        t.play();
+    }
+
+    static void start() {
+        if (running) return;
+        try {
+            java.lang.reflect.Field f = Class.forName("com.zjx.gamebox.kbm.Kbm").getDeclaredField("keys");
+            f.setAccessible(true);
+            keys = (boolean[]) f.get(null);
+        } catch (Exception e) {
+            android.util.Log.e("RXZ", "keys", e);
+            return;
+        }
+        running = true;
+        h.post(new Runnable() {
+            public void run() {
+                boolean changed = false;
+                for (int i = 0; i < Math.min(keys.length, 256); i++) {
+                    if (keys[i] == last[i]) continue;
+                    if (keys[i]) play();
+                    last[i] = keys[i];
+                    changed = true;
+                }
+                if (changed && board != null) board.invalidate();
+                h.postDelayed(this, 10);
+            }
+        });
+    }
+
+    static void show(boolean on) {
+        WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
+        if (!on) {
+            if (board != null) wm.removeView(board);
+            board = null;
+            edit = false;
+            return;
+        }
+        int w = pref.getInt("w", (int) (320 * ctx.getResources().getDisplayMetrics().density));
+        lp = new WindowManager.LayoutParams(w, w * 68 / 170, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, flags(), -3);
+        lp.gravity = Gravity.TOP | Gravity.LEFT;
+        lp.x = pref.getInt("x", 40);
+        lp.y = pref.getInt("y", 40);
+        lp.alpha = 0.8f;
+        board = new Board(ctx);
+        try { wm.addView(board, lp); }
+        catch (Exception e) { board = null; Toast.makeText(ctx, "Izin overlay belum aktif", Toast.LENGTH_LONG).show(); }
+    }
+
+    static int flags() {
+        return WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            | (edit ? 0 : WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+    }
+
+    static void setEdit(boolean on) {
+        edit = on;
+        if (board == null) { if (on) show(true); return; }
+        lp.flags = flags();
+        ((WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE)).updateViewLayout(board, lp);
+        board.invalidate();
+    }
+
+    // {kode HID, lebar} ; kode 0 = jarak kosong. Label di NAME.
+    static final float[][][] ROWS = {
+        {{41,1},{0,.25f},{58,1},{59,1},{60,1},{61,1},{0,.25f},{62,1},{63,1},{64,1},{65,1},{0,.25f},{66,1},{67,1},{68,1},{69,1},{76,1},{73,1}},
+        {{53,1},{30,1},{31,1},{32,1},{33,1},{34,1},{35,1},{36,1},{37,1},{38,1},{39,1},{45,1},{46,1},{42,2},{74,1}},
+        {{43,1.5f},{20,1},{26,1},{8,1},{21,1},{23,1},{28,1},{24,1},{12,1},{18,1},{19,1},{47,1},{48,1},{49,1.5f},{75,1}},
+        {{57,1.75f},{4,1},{22,1},{7,1},{9,1},{10,1},{11,1},{13,1},{14,1},{15,1},{51,1},{52,1},{40,2.25f},{78,1}},
+        {{225,2.25f},{29,1},{27,1},{6,1},{25,1},{5,1},{17,1},{16,1},{54,1},{55,1},{56,1},{229,1.75f},{82,1},{77,1}},
+        {{224,1.25f},{227,1.25f},{226,1.25f},{44,6.25f},{230,1},{255,1},{228,1},{80,1},{81,1},{79,1}}
+    };
+    static final String[] NAME = {
+        "Esc F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 Del Ins",
+        "` 1 2 3 4 5 6 7 8 9 0 - = Backspace Home",
+        "Tab Q W E R T Y U I O P [ ] \\ PgUp",
+        "Caps A S D F G H J K L ; ' Enter PgDn",
+        "Shift Z X C V B N M , . / Shift ↑ End",
+        "Ctrl Win Alt _ Alt Fn Ctrl ← ↓ →"
+    };
+
+    static class Board extends View {
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        float downX, downY, startX, startY, dist;
+        int startW;
+        Board(Context c) { super(c); }
+
+        protected void onDraw(Canvas cv) {
+            boolean black = pref.getBoolean("black", false);
+            float u = getWidth() / 17f;
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(black ? 0xff17181a : 0xffdfe0de);
+            cv.drawRoundRect(0, 0, getWidth(), getHeight(), u * .4f, u * .4f, p);
+            p.setTextAlign(Paint.Align.CENTER);
+            float y = u * .4f;
+            for (int r = 0; r < ROWS.length; r++) {
+                float x = u * .5f;
+                String[] names = NAME[r].split(" ");
+                int n = 0;
+                for (float[] k : ROWS[r]) {
+                    int code = (int) k[0];
+                    float w = k[1] * u;
+                    if (code != 0) {
+                        boolean down = code < keys().length && keys()[code];
+                        boolean accent = code == 41 || code == 40 || code == 44;
+                        boolean dark = black != accent;
+                        p.setColor(down ? 0xff3d8bff : dark ? 0xff2a2b2e : 0xfff7f7f5);
+                        float d = down ? u * .06f : 0;
+                        cv.drawRoundRect(x + u * .04f, y + u * .04f + d, x + w - u * .04f, y + u * .96f + d, u * .14f, u * .14f, p);
+                        String s = names[n++];
+                        p.setColor(down || dark ? 0xffeeeeee : 0xff333333);
+                        p.setTextSize(u * (s.length() > 1 ? .26f : .38f));
+                        if (!s.equals("_")) cv.drawText(s, x + w / 2, y + u * .62f + d, p);
+                    }
+                    x += w;
+                }
+                y += u * (r == 0 ? 1.15f : 1f);
+            }
+            if (edit) {
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(4);
+                p.setColor(0xff3d8bff);
+                cv.drawRect(2, 2, getWidth() - 2, getHeight() - 2, p);
+            }
+        }
+
+        static boolean[] keys() { return Vx.keys == null ? new boolean[0] : Vx.keys; }
+
+        public boolean onTouchEvent(MotionEvent e) {
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) {
+                downX = e.getRawX(); downY = e.getRawY(); startX = lp.x; startY = lp.y; dist = 0;
+            } else if (a == MotionEvent.ACTION_POINTER_DOWN) {
+                dist = (float) Math.hypot(e.getX(1) - e.getX(0), e.getY(1) - e.getY(0));
+                startW = lp.width;
+            } else if (a == MotionEvent.ACTION_MOVE) {
+                if (e.getPointerCount() > 1 && dist > 0) {
+                    float now = (float) Math.hypot(e.getX(1) - e.getX(0), e.getY(1) - e.getY(0));
+                    lp.width = Math.max(300, (int) (startW * now / dist));
+                    lp.height = lp.width * 68 / 170;
+                } else if (dist == 0) {
+                    lp.x = (int) (startX + e.getRawX() - downX);
+                    lp.y = (int) (startY + e.getRawY() - downY);
+                }
+                ((WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE)).updateViewLayout(this, lp);
+            } else if (a == MotionEvent.ACTION_UP) {
+                pref.edit().putInt("x", lp.x).putInt("y", lp.y).putInt("w", lp.width).apply();
+            }
+            return true;
+        }
+    }
+}
