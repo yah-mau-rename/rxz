@@ -22,34 +22,99 @@ public class Vx {
         ctx = c.getApplicationContext();
         pref = ctx.getSharedPreferences("rxz_vx", 0);
         LinearLayout row = new LinearLayout(c);
-        row.addView(button(c, () -> "VORTEX MONO V2 " + (board != null ? "●" : "○"), () -> show(board == null)));
-        row.addView(button(c, () -> "EDITOR " + (edit ? "●" : "○"), () -> setEdit(!edit)));
-        row.addView(button(c, () -> "HITAM " + (pref.getBoolean("black", false) ? "●" : "○"), () -> {
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        add(c, row, "VORTEX MONO V2", 0, () -> board != null, () -> show(board == null));
+        add(c, row, "EDITOR", 28, () -> edit, () -> setEdit(!edit));
+        add(c, row, "HITAM", 28, () -> pref.getBoolean("black", false), () -> {
             pref.edit().putBoolean("black", !pref.getBoolean("black", false)).apply();
             if (board != null) board.invalidate();
-        }));
+        });
         parent.addView(row);
-        parent.addView(button(c, () -> "SUARA KEYBOARD: " + (pref.getInt("sw", -1) < 0 ? "OFF" : Snd.NAMES[pref.getInt("sw", -1)] + " SWITCH"), () -> {
-            int n = pref.getInt("sw", -1) + 1;
-            if (n >= Snd.NAMES.length) n = -1;
-            pref.edit().putInt("sw", n).apply();
-            load(n);
-            play();
-        }));
+
+        TextView title = new TextView(c);
+        title.setText("KEYBOARD SOUND");
+        title.setTextColor(0xffffffff);
+        title.setTextSize(19);
+        title.setTypeface(null, Typeface.BOLD);
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, dp(12), 0, dp(10));
+        parent.addView(title, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout keysRow = new LinearLayout(c);
+        TextView[] b = new TextView[Snd.NAMES.length];
+        for (int i = 0; i < b.length; i++) {
+            final int n = i;
+            b[i] = new TextView(c);
+            b[i].setText(Snd.NAMES[i] + "\nSWITCH");
+            b[i].setTextSize(13);
+            b[i].setTypeface(null, Typeface.BOLD);
+            b[i].setGravity(Gravity.CENTER);
+            b[i].setPadding(0, dp(10), 0, dp(10));
+            b[i].setOnTouchListener((v, e) -> { // efek tekan
+                int act = e.getActionMasked();
+                if (act == MotionEvent.ACTION_DOWN) { v.setScaleX(.9f); v.setScaleY(.9f); v.setTranslationY(dp(3)); v.setAlpha(.75f); }
+                if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) { v.setScaleX(1); v.setScaleY(1); v.setTranslationY(0); v.setAlpha(1); }
+                return false;
+            });
+            b[i].setOnClickListener(v -> { // ketuk lagi untuk mematikan
+                int pick = pref.getInt("sw", -1) == n ? -1 : n;
+                pref.edit().putInt("sw", pick).apply();
+                load(pick);
+                play();
+                paint(b);
+            });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+            p.setMargins(dp(3), 0, dp(3), dp(6));
+            keysRow.addView(b[i], p);
+        }
+        paint(b);
+        parent.addView(keysRow, new LinearLayout.LayoutParams(-1, -2));
         load(pref.getInt("sw", -1));
         start();
     }
 
-    interface Text { String get(); }
+    interface State { boolean get(); }
 
-    static TextView button(Context c, Text text, Runnable action) {
-        TextView t = new TextView(c);
-        t.setTextColor(0xffffffff);
-        t.setTextSize(14);
-        t.setPadding(0, 22, 48, 22);
-        t.setText(text.get());
-        t.setOnClickListener(v -> { action.run(); t.setText(text.get()); });
-        return t;
+    static int dp(int v) { return (int) (v * ctx.getResources().getDisplayMetrics().density + .5f); }
+
+    static void paint(TextView[] b) {
+        int on = pref.getInt("sw", -1);
+        for (int i = 0; i < b.length; i++) {
+            android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+            g.setCornerRadius(dp(14));
+            g.setColor(i == on ? 0xffffffff : 0x33ffffff);
+            g.setStroke(dp(1), 0xffffffff);
+            b[i].setBackground(g);
+            b[i].setTextColor(i == on ? 0xff4745c8 : 0xffffffff);
+        }
+    }
+
+    // Pakai tombol bulat asli KbmUi supaya sama persis dengan DEFAULT dan BONGOCAT
+    static void add(Context c, LinearLayout row, String name, int left, State state, Runnable action) {
+        TextView t;
+        java.lang.reflect.Method dot = null;
+        try {
+            Class<?> ui = Class.forName("com.zjx.gamebox.kbm.KbmUi");
+            java.lang.reflect.Method make = ui.getDeclaredMethod("toggle", Context.class, String.class, boolean.class);
+            dot = ui.getDeclaredMethod("setDot", TextView.class, boolean.class);
+            make.setAccessible(true);
+            dot.setAccessible(true);
+            t = (TextView) make.invoke(null, c, name, state.get());
+        } catch (Exception e) {
+            android.util.Log.e("RXZ", "toggle", e);
+            t = new TextView(c);
+            t.setText(name);
+            t.setTextColor(0xffffffff);
+        }
+        final java.lang.reflect.Method mark = dot;
+        final TextView view = t;
+        view.setOnClickListener(v -> {
+            action.run();
+            try { if (mark != null) mark.invoke(null, view, state.get()); } catch (Exception e) {}
+        });
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+        p.leftMargin = dp(left);
+        row.addView(view, p);
     }
 
     static void load(int n) {
