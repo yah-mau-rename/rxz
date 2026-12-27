@@ -10,26 +10,75 @@ import android.widget.*;
 public class Vx {
     static Context ctx;
     static SharedPreferences pref;
-    static Board board;
-    static WindowManager.LayoutParams lp;
+    // 3 overlay terpisah: 0=VORTEX MONO V2, 1=ZIFRIEND F75, 2=SINGLE HAND KEYBOARD
+    static final String[] LNAME = {"VORTEX MONO V2", "ZIFRIEND F75", "SINGLE HAND KEYBOARD"};
+    static Board[] boards = new Board[3];
+    static WindowManager.LayoutParams[] lps = new WindowManager.LayoutParams[3];
+    static boolean[] edit = new boolean[3];
     static boolean[] keys, last = new boolean[256];
     static AudioTrack[] tracks;
     static int sw = -1, next;
-    static boolean edit, running;
+    static boolean running;
     static final Handler h = new Handler(Looper.getMainLooper());
+
+    // Warna lampu di bawah keycap, untuk ketiga overlay ini saja (bukan NohBoard bawaan aplikasi).
+    // Ganti dengan menekan tombol ESC di keyboard fisik selagi salah satu EDITOR aktif.
+    static final String[] GLOW_NAME = {"RGB", "BIRU", "MERAH", "HIJAU", "UNGU", "CYAN", "KUNING", "PUTIH"};
+    static final int[] GLOW = {0, 0xff2979ff, 0xffff3b30, 0xff34c759, 0xff9b59b6, 0xff00e5ff, 0xffffd60a, 0xffffffff};
+    static float hue;
+    static boolean glowTicking;
+
+    static int glowColor() {
+        int g = pref.getInt("glow", 0);
+        return g == 0 ? Color.HSVToColor(new float[]{hue % 360, .85f, 1f}) : GLOW[g];
+    }
+
+    static void ensureGlowTick() {
+        if (glowTicking) return;
+        glowTicking = true;
+        h.post(new Runnable() {
+            public void run() {
+                boolean anyOn = false;
+                for (Board b : boards) if (b != null) anyOn = true;
+                if (!anyOn) { glowTicking = false; return; }
+                if (pref.getInt("glow", 0) == 0) {
+                    hue = (hue + 5) % 360;
+                    for (Board b : boards) if (b != null) b.invalidate();
+                }
+                h.postDelayed(this, 60);
+            }
+        });
+    }
 
     static void menu(Context c, LinearLayout parent) {
         ctx = c.getApplicationContext();
         pref = ctx.getSharedPreferences("rxz_vx", 0);
-        LinearLayout row = new LinearLayout(c);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        add(c, row, "VORTEX MONO V2", 0, () -> board != null, () -> show(board == null));
-        add(c, row, "EDITOR", 28, () -> edit, () -> setEdit(!edit));
-        add(c, row, "HITAM", 28, () -> pref.getBoolean("black", false), () -> {
-            pref.edit().putBoolean("black", !pref.getBoolean("black", false)).apply();
-            if (board != null) board.invalidate();
+        for (int i = 0; i < 3; i++) {
+            final int L = i;
+            LinearLayout row = new LinearLayout(c);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            add(c, row, LNAME[L], 0, () -> boards[L] != null, () -> show(L, boards[L] == null));
+            add(c, row, "EDITOR", 28, () -> edit[L], () -> setEdit(L, !edit[L]));
+            if (L == 0) add(c, row, "HITAM", 28, () -> pref.getBoolean("black", false), () -> {
+                pref.edit().putBoolean("black", !pref.getBoolean("black", false)).apply();
+                if (boards[0] != null) boards[0].invalidate();
+            });
+            parent.addView(row);
+        }
+
+        TextView glowInfo = new TextView(c);
+        glowInfo.setTextColor(0xccffffff);
+        glowInfo.setTextSize(12);
+        glowInfo.setGravity(Gravity.CENTER);
+        glowInfo.setPadding(0, dp(4), 0, 0);
+        parent.addView(glowInfo, new LinearLayout.LayoutParams(-1, -2));
+        h.post(new Runnable() {
+            public void run() {
+                glowInfo.setText("Warna lampu: " + GLOW_NAME[pref.getInt("glow", 0)]
+                    + " (tekan ESC di keyboard asli, EDITOR harus aktif, untuk ganti)");
+                if (glowInfo.isAttachedToWindow()) h.postDelayed(this, 1000);
+            }
         });
-        parent.addView(row);
 
         TextView title = new TextView(c);
         title.setText("KEYBOARD SOUND");
@@ -83,7 +132,7 @@ public class Vx {
             }
         });
         TextView kcTitle = new TextView(c);
-        kcTitle.setText("KEYCAPS");
+        kcTitle.setText("KEYCAPS (VORTEX MONO V2)");
         kcTitle.setTextColor(0xffffffff);
         kcTitle.setTextSize(19);
         kcTitle.setTypeface(null, Typeface.BOLD);
@@ -110,7 +159,7 @@ public class Vx {
             kb[i].setOnClickListener(v -> {
                 pref.edit().putInt("theme", n).apply();
                 paintThemes(kb);
-                if (board != null) board.invalidate();
+                if (boards[0] != null) boards[0].invalidate();
             });
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
             p.setMargins(dp(3), 0, dp(3), dp(6));
@@ -222,6 +271,7 @@ public class Vx {
         h.post(new Runnable() {
             public void run() {
                 boolean changed = false;
+                boolean prevEsc = last[41];
                 for (int i = 0; i < Math.min(keys.length, 256); i++) {
                     boolean now = keys[i] || ev[i];
                     if (now == last[i]) continue;
@@ -229,7 +279,16 @@ public class Vx {
                     last[i] = now;
                     changed = true;
                 }
-                if (changed && board != null) board.invalidate();
+                if (!prevEsc && last[41]) { // ESC baru ditekan
+                    boolean anyEdit = false;
+                    for (boolean e : edit) if (e) anyEdit = true;
+                    if (anyEdit) {
+                        pref.edit().putInt("glow", (pref.getInt("glow", 0) + 1) % GLOW_NAME.length).apply();
+                        ensureGlowTick();
+                        changed = true;
+                    }
+                }
+                if (changed) for (Board b : boards) if (b != null) b.invalidate();
                 h.postDelayed(this, 10);
             }
         });
@@ -302,37 +361,43 @@ public class Vx {
         }
     }
 
-    static void show(boolean on) {
+    // Rasio tinggi:lebar papan tiap layout (dipakai saat ukuran pertama kali dibuat / dipeluk-cubit)
+    static final float[] RATIO = {68f / 170f, 68f / 170f, 0.95f};
+
+    static void show(int L, boolean on) {
         WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
         if (!on) {
-            if (board != null) wm.removeView(board);
-            board = null;
-            edit = false;
+            if (boards[L] != null) wm.removeView(boards[L]);
+            boards[L] = null;
+            edit[L] = false;
             return;
         }
-        int w = pref.getInt("w", (int) (320 * ctx.getResources().getDisplayMetrics().density));
-        lp = new WindowManager.LayoutParams(w, w * 68 / 170, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, flags(), -3);
+        int w = pref.getInt("w" + L, (int) ((L == 2 ? 180 : 320) * ctx.getResources().getDisplayMetrics().density));
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, (int) (w * RATIO[L]),
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, flags(L), -3);
         lp.gravity = Gravity.TOP | Gravity.LEFT;
-        lp.x = pref.getInt("x", 40);
-        lp.y = pref.getInt("y", 40);
+        lp.x = pref.getInt("x" + L, 40 + L * 30);
+        lp.y = pref.getInt("y" + L, 40 + L * 30);
         lp.alpha = 1f;
+        lps[L] = lp;
         listen();
-        board = new Board(ctx);
-        try { wm.addView(board, lp); }
-        catch (Exception e) { board = null; Toast.makeText(ctx, "Izin overlay belum aktif", Toast.LENGTH_LONG).show(); }
+        ensureGlowTick();
+        Board b = new Board(ctx, L);
+        try { wm.addView(b, lp); boards[L] = b; }
+        catch (Exception e) { Toast.makeText(ctx, "Izin overlay belum aktif", Toast.LENGTH_LONG).show(); }
     }
 
-    static int flags() {
+    static int flags(int L) {
         return WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-            | (edit ? 0 : WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+            | (edit[L] ? 0 : WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
     }
 
-    static void setEdit(boolean on) {
-        edit = on;
-        if (board == null) { if (on) show(true); return; }
-        lp.flags = flags();
-        ((WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE)).updateViewLayout(board, lp);
-        board.invalidate();
+    static void setEdit(int L, boolean on) {
+        edit[L] = on;
+        if (boards[L] == null) { if (on) show(L, true); return; }
+        lps[L].flags = flags(L);
+        ((WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE)).updateViewLayout(boards[L], lps[L]);
+        boards[L].invalidate();
     }
 
     // {kode HID, lebar} ; kode 0 = jarak kosong. Label di NAME.
@@ -353,61 +418,120 @@ public class Vx {
         "Ctrl Win Alt _ Alt Fn Ctrl ← ↓ →"
     };
 
+    // Layout kedua tangan kiri (gamepad keyboard mungil), desain sendiri terinspirasi
+    // bentuk umum keypad satu-tangan, bukan jiplakan merek tertentu.
+    static final float[][][] ROWS_SH = {
+        {{41,1.2f},{0,.3f},{58,1},{59,1},{60,1},{61,1},{62,1}},
+        {{53,1.2f},{30,1},{31,1},{32,1},{33,1},{34,1},{35,1}},
+        {{43,1.2f},{20,1},{26,1},{8,1},{21,1},{23,1}},
+        {{57,1.2f},{4,1},{22,1},{7,1},{9,1},{10,1}},
+        {{225,1.2f},{29,1},{27,1},{6,1},{25,1},{5,1}},
+        {{224,1.2f},{0,1},{226,1},{44,3.2f}}
+    };
+    static final String[] NAME_SH = {
+        "Esc F1 F2 F3 F4 F5",
+        "` 1 2 3 4 5 6",
+        "Tab Q W E R T",
+        "Caps A S D F G",
+        "Shift Z X C V B",
+        "Ctrl Alt _"
+    };
+
     static class Board extends View {
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         float downX, downY, startX, startY, dist;
         int startW;
-        Board(Context c) { super(c); }
+        final int L;
+        final float[][][] rows;
+        final String[] names2;
+        Board(Context c, int L) {
+            super(c);
+            this.L = L;
+            rows = L == 2 ? ROWS_SH : ROWS;
+            names2 = L == 2 ? NAME_SH : NAME;
+        }
 
-        // {bg, keyLight, keyDark, textLight, textDark, accent, strokeComic}
+        // {keyLight, keyDark, textLight, textDark, accent, strokeComic}; warna case/body TIDAK ada di sini,
+        // itu tetap ikut tombol HITAM/PUTIH (lihat onDraw), tema ini cuma mengganti warna tuts.
         static final int[][] PAL = {
-            {0xffe9e9e7, 0xfffafaf8, 0xff232428, 0xff222222, 0xffeeeeee, 0xff3d8bff, 0},
-            {0xff0e0f11, 0xff242529, 0xfff5f5f3, 0xffeeeeee, 0xff222222, 0xff3d8bff, 0},
-            {0xff120a0a, 0xff7a1414, 0xff1a0b0b, 0xfff0e2e2, 0xfff0e2e2, 0xfff2b84d, 0},
-            {0xff1c1e1f, 0xff3a3d40, 0xff101112, 0xffd8dadb, 0xffd8dadb, 0xffbfc3c6, 0},
-            {0xfff2f2ef, 0xffffffff, 0xff1a1a1a, 0xff111111, 0xffeeeeee, 0xff3d8bff, 1},
+            {0xfffafaf8, 0xff232428, 0xff222222, 0xffeeeeee, 0xff3d8bff, 0},
+            {0xff242529, 0xfff5f5f3, 0xffeeeeee, 0xff222222, 0xff3d8bff, 0},
+            {0xff7a1414, 0xff1a0b0b, 0xfff0e2e2, 0xfff0e2e2, 0xfff2b84d, 0},
+            {0xff3a3d40, 0xff101112, 0xffd8dadb, 0xffd8dadb, 0xffbfc3c6, 0},
+            {0xffffffff, 0xff1a1a1a, 0xff111111, 0xffeeeeee, 0xff3d8bff, 1},
         };
 
         protected void onDraw(Canvas cv) {
-            int th = pref.getInt("theme", 0);
-            int[] pal = PAL[th];
+            // Tema keycap (PUTIH/HITAM/.../KOMIK) hanya berlaku untuk VORTEX MONO V2 (L==0).
+            // ZIFRIEND F75 pakai case abu + aksen ungu tetap; SINGLE HAND pakai case hitam tetap.
+            int th = L == 0 ? pref.getInt("theme", 0) : -1;
+            int[] pal = th >= 0 ? PAL[th] : null;
             boolean black = pref.getBoolean("black", false);
-            float u = getWidth() / 17f;
+            float u = getWidth() / (L == 2 ? 7f : 17f);
             p.setStyle(Paint.Style.FILL);
-            p.setColor(th == 0 ? (black ? 0xff17181a : 0xffdfe0de) : pal[0]);
+            int caseColor = L == 0 ? (black ? 0xff17181a : 0xffdfe0de)
+                : L == 1 ? 0xff7a8086 /* ZIFRIEND F75: case abu */
+                : 0xff161718;        /* SINGLE HAND: case hitam */
+            p.setColor(caseColor);
             cv.drawRoundRect(0, 0, getWidth(), getHeight(), u * .4f, u * .4f, p);
             p.setTextAlign(Paint.Align.CENTER);
+            int glow = glowColor();
             float y = u * .4f;
-            for (int r = 0; r < ROWS.length; r++) {
+            for (int r = 0; r < rows.length; r++) {
                 float x = u * .5f;
-                String[] names = NAME[r].split(" ");
+                String[] names = names2[r].split(" ");
                 int n = 0;
-                for (float[] k : ROWS[r]) {
+                for (float[] k : rows[r]) {
                     int code = (int) k[0];
                     float w = k[1] * u;
                     if (code != 0) {
                         boolean down = code < 256 && last[code];
                         boolean accent = code == 41 || code == 40 || code == 44;
-                        boolean dark = black != accent;
                         float d = down ? u * .10f : 0;
-                        int keyLight = th == 0 ? 0xfff7f7f5 : pal[1];
-                        int keyDark = th == 0 ? 0xff2a2b2e : pal[2];
-                        int accentColor = th == 0 ? 0xff4da3ff : pal[5];
-                        if (!down) { // sisi bawah keycap (kedalaman)
-                            p.setColor(th == 0 ? (dark ? 0xff000000 : 0xff9a9c9a) : keyDark);
-                            cv.drawRoundRect(x + u * .04f, y + u * .14f, x + w - u * .04f, y + u * 1.06f, u * .14f, u * .14f, p);
+
+                        // Lampu di bawah keycap: diambil dari warna lampu bersama, selalu redup kecuali ditekan
+                        p.setColor(glow);
+                        p.setAlpha(down ? 230 : 110);
+                        cv.drawRoundRect(x + u * .005f, y - u * .02f + d, x + w - u * .005f, y + u * 1.04f + d, u * .18f, u * .18f, p);
+                        p.setAlpha(255);
+
+                        int keyLight = 0, keyDark = 0, textLight = 0, textDark = 0, accentColor = 0; boolean comic = false;
+                        if (L == 0) {
+                            boolean dark = black != accent;
+                            keyLight = th == 0 ? 0xfff7f7f5 : pal[0];
+                            keyDark = th == 0 ? 0xff2a2b2e : pal[1];
+                            textLight = th == 0 ? 0xff333333 : pal[2];
+                            textDark = th == 0 ? 0xffeeeeee : pal[3];
+                            accentColor = th == 0 ? 0xff4da3ff : pal[4];
+                            comic = th >= 0 && pal[5] == 1;
+                            if (!down) { p.setColor(th == 0 ? (dark ? 0xff000000 : 0xff9a9c9a) : keyDark);
+                                cv.drawRoundRect(x + u * .07f, y + u * .14f, x + w - u * .07f, y + u * 1.06f, u * .14f, u * .14f, p); }
+                            p.setColor(down ? accentColor : dark ? keyDark : keyLight);
+                            cv.drawRoundRect(x + u * .07f, y + u * .04f + d, x + w - u * .07f, y + u * .96f + d, u * .14f, u * .14f, p);
+                            p.setColor(down ? 0xff000000 : dark ? textDark : textLight);
+                        } else if (L == 1) { // ZIFRIEND F75: tuts gelap, spasi aksen ungu, Esc aksen putih
+                            boolean purple = code == 44;
+                            if (!down) { p.setColor(0xff000000);
+                                cv.drawRoundRect(x + u * .07f, y + u * .14f, x + w - u * .07f, y + u * 1.06f, u * .14f, u * .14f, p); }
+                            p.setColor(down ? 0xff4da3ff : purple ? 0xff7d5fe0 : code == 41 ? 0xffe4e6e8 : 0xff2b2d30);
+                            cv.drawRoundRect(x + u * .07f, y + u * .04f + d, x + w - u * .07f, y + u * .96f + d, u * .14f, u * .14f, p);
+                            p.setColor(down ? 0xffffffff : code == 41 ? 0xff1a1a1a : 0xffe6e6e6);
+                        } else { // SINGLE HAND: tuts hitam pekat, highlight biru saat ditekan
+                            if (!down) { p.setColor(0xff000000);
+                                cv.drawRoundRect(x + u * .06f, y + u * .14f, x + w - u * .06f, y + u * 1.06f, u * .16f, u * .16f, p); }
+                            p.setColor(down ? 0xff2979ff : 0xff1f2023);
+                            cv.drawRoundRect(x + u * .06f, y + u * .04f + d, x + w - u * .06f, y + u * .96f + d, u * .16f, u * .16f, p);
+                            p.setColor(0xffdddddd);
                         }
-                        p.setColor(down ? accentColor : dark ? keyDark : keyLight);
-                        cv.drawRoundRect(x + u * .04f, y + u * .04f + d, x + w - u * .04f, y + u * .96f + d, u * .14f, u * .14f, p);
-                        if (pal[6] == 1) { // garis tepi gaya komik
+                        if (comic) {
                             p.setStyle(Paint.Style.STROKE);
                             p.setStrokeWidth(Math.max(1.5f, u * .025f));
                             p.setColor(0xff161616);
-                            cv.drawRoundRect(x + u * .04f, y + u * .04f + d, x + w - u * .04f, y + u * .96f + d, u * .14f, u * .14f, p);
+                            cv.drawRoundRect(x + u * .07f, y + u * .04f + d, x + w - u * .07f, y + u * .96f + d, u * .14f, u * .14f, p);
                             p.setStyle(Paint.Style.FILL);
+                            p.setColor(down ? 0xff000000 : textDark);
                         }
                         String s = names[n++];
-                        p.setColor(down ? 0xff000000 : dark ? (th == 0 ? 0xffeeeeee : pal[4]) : (th == 0 ? 0xff333333 : pal[3]));
                         p.setTextSize(u * (s.length() > 1 ? .26f : .38f));
                         if (!s.equals("_")) cv.drawText(s, x + w / 2, y + u * .62f + d, p);
                     }
@@ -415,7 +539,7 @@ public class Vx {
                 }
                 y += u * (r == 0 ? 1.15f : 1f);
             }
-            if (edit) {
+            if (edit[L]) {
                 p.setStyle(Paint.Style.STROKE);
                 p.setStrokeWidth(4);
                 p.setColor(0xff3d8bff);
@@ -426,6 +550,7 @@ public class Vx {
         static boolean[] keys() { return Vx.keys == null ? new boolean[0] : Vx.keys; }
 
         public boolean onTouchEvent(MotionEvent e) {
+            WindowManager.LayoutParams lp = lps[L];
             int a = e.getActionMasked();
             if (a == MotionEvent.ACTION_DOWN) {
                 downX = e.getRawX(); downY = e.getRawY(); startX = lp.x; startY = lp.y; dist = 0;
@@ -435,15 +560,15 @@ public class Vx {
             } else if (a == MotionEvent.ACTION_MOVE) {
                 if (e.getPointerCount() > 1 && dist > 0) {
                     float now = (float) Math.hypot(e.getX(1) - e.getX(0), e.getY(1) - e.getY(0));
-                    lp.width = Math.max(300, (int) (startW * now / dist));
-                    lp.height = lp.width * 68 / 170;
+                    lp.width = Math.max(150, (int) (startW * now / dist));
+                    lp.height = (int) (lp.width * RATIO[L]);
                 } else if (dist == 0) {
                     lp.x = (int) (startX + e.getRawX() - downX);
                     lp.y = (int) (startY + e.getRawY() - downY);
                 }
                 ((WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE)).updateViewLayout(this, lp);
             } else if (a == MotionEvent.ACTION_UP) {
-                pref.edit().putInt("x", lp.x).putInt("y", lp.y).putInt("w", lp.width).apply();
+                pref.edit().putInt("x" + L, lp.x).putInt("y" + L, lp.y).putInt("w" + L, lp.width).apply();
             }
             return true;
         }
