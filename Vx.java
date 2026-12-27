@@ -70,11 +70,75 @@ public class Vx {
         }
         paint(b);
         parent.addView(keysRow, new LinearLayout.LayoutParams(-1, -2));
+        TextView status = new TextView(c);
+        status.setTextColor(0xccffffff);
+        status.setTextSize(12);
+        status.setGravity(Gravity.CENTER);
+        parent.addView(status, new LinearLayout.LayoutParams(-1, -2));
+        h.post(new Runnable() {
+            public void run() {
+                status.setText("Pembaca: " + readers + " | Tombol diterima: " + got);
+                if (status.isAttachedToWindow()) h.postDelayed(this, 1000);
+                else h.postDelayed(this, 3000);
+            }
+        });
+        TextView kcTitle = new TextView(c);
+        kcTitle.setText("KEYCAPS");
+        kcTitle.setTextColor(0xffffffff);
+        kcTitle.setTextSize(19);
+        kcTitle.setTypeface(null, Typeface.BOLD);
+        kcTitle.setGravity(Gravity.CENTER);
+        kcTitle.setPadding(0, dp(14), 0, dp(10));
+        parent.addView(kcTitle, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout kcRow = new LinearLayout(c);
+        TextView[] kb = new TextView[THEMES.length];
+        for (int i = 0; i < kb.length; i++) {
+            final int n = i;
+            kb[i] = new TextView(c);
+            kb[i].setText(THEMES[i]);
+            kb[i].setTextSize(12);
+            kb[i].setTypeface(null, Typeface.BOLD);
+            kb[i].setGravity(Gravity.CENTER);
+            kb[i].setPadding(dp(6), dp(10), dp(6), dp(10));
+            kb[i].setOnTouchListener((v, e) -> {
+                int act = e.getActionMasked();
+                if (act == MotionEvent.ACTION_DOWN) { v.setScaleX(.9f); v.setScaleY(.9f); v.setTranslationY(dp(3)); v.setAlpha(.75f); }
+                if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) { v.setScaleX(1); v.setScaleY(1); v.setTranslationY(0); v.setAlpha(1); }
+                return false;
+            });
+            kb[i].setOnClickListener(v -> {
+                pref.edit().putInt("theme", n).apply();
+                paintThemes(kb);
+                if (board != null) board.invalidate();
+            });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+            p.setMargins(dp(3), 0, dp(3), dp(6));
+            kcRow.addView(kb[i], p);
+        }
+        paintThemes(kb);
+        parent.addView(kcRow, new LinearLayout.LayoutParams(-1, -2));
+
         load(pref.getInt("sw", -1));
         start();
     }
 
     interface State { boolean get(); }
+
+    // Nama tema keycap sendiri, terinspirasi gaya komik hitam-putih, bukan nama produk pihak lain
+    static final String[] THEMES = {"PUTIH", "HITAM", "MERAH", "ABU TAKTIS", "KOMIK"};
+
+    static void paintThemes(TextView[] kb) {
+        int on = pref.getInt("theme", 0);
+        for (int i = 0; i < kb.length; i++) {
+            android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+            g.setCornerRadius(dp(14));
+            g.setColor(i == on ? 0xffffffff : 0x33ffffff);
+            g.setStroke(dp(1), 0xffffffff);
+            kb[i].setBackground(g);
+            kb[i].setTextColor(i == on ? 0xff4745c8 : 0xffffffff);
+        }
+    }
 
     static int dp(int v) { return (int) (v * ctx.getResources().getDisplayMetrics().density + .5f); }
 
@@ -185,8 +249,10 @@ public class Vx {
 
     static long asked;
 
+    static volatile int readers, got;
+
     static void listen() {
-        if (SystemClock.uptimeMillis() - asked < 60000) return;
+        if (SystemClock.uptimeMillis() - asked < 5000) return;
         asked = SystemClock.uptimeMillis();
         try {
             if (server == null) {
@@ -195,13 +261,20 @@ public class Vx {
                     while (true) {
                         try {
                             java.net.Socket s = server.accept();
+                            readers++;
                             new Thread(() -> read(s)).start();
                         } catch (Exception e) { return; }
                     }
                 }).start();
             }
-            String cmd = "pkill -f '^cat /dev/input/event'; for f in /dev/input/event*; do if getevent -p $f | grep -qw 001e; then "
-                + "(cat $f | toybox nc 127.0.0.1 " + server.getLocalPort() + " >/dev/null 2>&1 &); fi; done";
+            int port = server.getLocalPort();
+            // pemantau: menyambung juga ke keyboard yang baru muncul belakangan
+            String cmd = "kill $(cat /data/local/tmp/rxz_key) 2>/dev/null; pkill -f 'cat /dev/input/event'; "
+                + "( seen=' '; while true; do for f in /dev/input/event*; do "
+                + "case \"$seen\" in *\" $f \"*) continue;; esac; seen=\"$seen$f \"; "
+                + "getevent -p $f 2>/dev/null | grep -qw 001e && "
+                + "{ setsid sh -c \"cat $f | toybox nc 127.0.0.1 " + port + "\" >/dev/null 2>&1 & }; "
+                + "done; sleep 3; done ) >/dev/null 2>&1 & echo $! > /data/local/tmp/rxz_key";
             java.lang.reflect.Constructor<?> make = Class.forName("com.zjx.gamebox.GrafikPanel$Cmd")
                 .getDeclaredConstructor(String.class);
             make.setAccessible(true);
@@ -220,6 +293,7 @@ public class Vx {
                 java.nio.ByteBuffer d = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN);
                 int type = d.getShort(size - 8), code = d.getShort(size - 6), value = d.getInt(size - 4);
                 if (type != 1) continue;
+                if (value == 1) got++;
                 for (int i = 0; i < MAP.length; i += 2)
                     if (MAP[i] == code) ev[MAP[i + 1]] = value != 0;
             }
@@ -285,11 +359,22 @@ public class Vx {
         int startW;
         Board(Context c) { super(c); }
 
+        // {bg, keyLight, keyDark, textLight, textDark, accent, strokeComic}
+        static final int[][] PAL = {
+            {0xffe9e9e7, 0xfffafaf8, 0xff232428, 0xff222222, 0xffeeeeee, 0xff3d8bff, 0},
+            {0xff0e0f11, 0xff242529, 0xfff5f5f3, 0xffeeeeee, 0xff222222, 0xff3d8bff, 0},
+            {0xff120a0a, 0xff7a1414, 0xff1a0b0b, 0xfff0e2e2, 0xfff0e2e2, 0xfff2b84d, 0},
+            {0xff1c1e1f, 0xff3a3d40, 0xff101112, 0xffd8dadb, 0xffd8dadb, 0xffbfc3c6, 0},
+            {0xfff2f2ef, 0xffffffff, 0xff1a1a1a, 0xff111111, 0xffeeeeee, 0xff3d8bff, 1},
+        };
+
         protected void onDraw(Canvas cv) {
+            int th = pref.getInt("theme", 0);
+            int[] pal = PAL[th];
             boolean black = pref.getBoolean("black", false);
             float u = getWidth() / 17f;
             p.setStyle(Paint.Style.FILL);
-            p.setColor(black ? 0xff17181a : 0xffdfe0de);
+            p.setColor(th == 0 ? (black ? 0xff17181a : 0xffdfe0de) : pal[0]);
             cv.drawRoundRect(0, 0, getWidth(), getHeight(), u * .4f, u * .4f, p);
             p.setTextAlign(Paint.Align.CENTER);
             float y = u * .4f;
@@ -305,14 +390,24 @@ public class Vx {
                         boolean accent = code == 41 || code == 40 || code == 44;
                         boolean dark = black != accent;
                         float d = down ? u * .10f : 0;
+                        int keyLight = th == 0 ? 0xfff7f7f5 : pal[1];
+                        int keyDark = th == 0 ? 0xff2a2b2e : pal[2];
+                        int accent = th == 0 ? 0xff4da3ff : pal[5];
                         if (!down) { // sisi bawah keycap (kedalaman)
-                            p.setColor(dark ? 0xff000000 : 0xff9a9c9a);
+                            p.setColor(th == 0 ? (dark ? 0xff000000 : 0xff9a9c9a) : keyDark);
                             cv.drawRoundRect(x + u * .04f, y + u * .14f, x + w - u * .04f, y + u * 1.06f, u * .14f, u * .14f, p);
                         }
-                        p.setColor(down ? 0xff4da3ff : dark ? 0xff2a2b2e : 0xfff7f7f5);
+                        p.setColor(down ? accent : dark ? keyDark : keyLight);
                         cv.drawRoundRect(x + u * .04f, y + u * .04f + d, x + w - u * .04f, y + u * .96f + d, u * .14f, u * .14f, p);
+                        if (pal[6] == 1) { // garis tepi gaya komik
+                            p.setStyle(Paint.Style.STROKE);
+                            p.setStrokeWidth(Math.max(1.5f, u * .025f));
+                            p.setColor(0xff161616);
+                            cv.drawRoundRect(x + u * .04f, y + u * .04f + d, x + w - u * .04f, y + u * .96f + d, u * .14f, u * .14f, p);
+                            p.setStyle(Paint.Style.FILL);
+                        }
                         String s = names[n++];
-                        p.setColor(down ? 0xff000000 : dark ? 0xffeeeeee : 0xff333333);
+                        p.setColor(down ? 0xff000000 : dark ? (th == 0 ? 0xffeeeeee : pal[4]) : (th == 0 ? 0xff333333 : pal[3]));
                         p.setTextSize(u * (s.length() > 1 ? .26f : .38f));
                         if (!s.equals("_")) cv.drawText(s, x + w / 2, y + u * .62f + d, p);
                     }
