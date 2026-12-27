@@ -392,12 +392,12 @@ public class Vx {
                         float d = down ? u * .10f : 0;
                         int keyLight = th == 0 ? 0xfff7f7f5 : pal[1];
                         int keyDark = th == 0 ? 0xff2a2b2e : pal[2];
-                        int accent = th == 0 ? 0xff4da3ff : pal[5];
+                        int accentColor = th == 0 ? 0xff4da3ff : pal[5];
                         if (!down) { // sisi bawah keycap (kedalaman)
                             p.setColor(th == 0 ? (dark ? 0xff000000 : 0xff9a9c9a) : keyDark);
                             cv.drawRoundRect(x + u * .04f, y + u * .14f, x + w - u * .04f, y + u * 1.06f, u * .14f, u * .14f, p);
                         }
-                        p.setColor(down ? accent : dark ? keyDark : keyLight);
+                        p.setColor(down ? accentColor : dark ? keyDark : keyLight);
                         cv.drawRoundRect(x + u * .04f, y + u * .04f + d, x + w - u * .04f, y + u * .96f + d, u * .14f, u * .14f, p);
                         if (pal[6] == 1) { // garis tepi gaya komik
                             p.setStyle(Paint.Style.STROKE);
