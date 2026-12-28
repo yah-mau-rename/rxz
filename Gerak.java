@@ -26,6 +26,8 @@ public class Gerak {
     }
 
     // Kembalikan -1 kalau tidak ada pola aktif (Vx dipersilakan pakai warna biasa).
+    // SEMUA tombol (dan ketiga keyboard sekaligus) menyala SAMA PERSIS di saat yang sama,
+    // seperti video referensi -- kecuali KEDIP ACAK yang memang per-tombol.
     static int color(Context c, int code, float keyX, float boardW, boolean down) {
         int m = mode(c);
         if (m == 0) return -1;
@@ -34,25 +36,26 @@ public class Gerak {
         int base = rainbow ? 0 : Vx.GLOW[glowIdx];
         long t = android.os.SystemClock.uptimeMillis();
 
-        if (m >= 1 && m <= 6) { // GELOMBANG 1-3 maju, BALIK 1-3 arah sebaliknya
+        if (m >= 1 && m <= 6) { // GELOMBANG/BALIK 1-3: seluruh papan berdenyut bareng, beda kecepatan
+            int speed = ((m - 1) % 3 + 1) * 500; // makin besar nomor, makin cepat
             boolean reverse = m > 3;
-            int speed = ((m - 1) % 3 + 1) * 6; // makin besar nomor, makin cepat
-            float dir = reverse ? -1f : 1f;
-            float phase = (float) ((keyX / Math.max(1f, boardW)) * 360f - dir * (t / (double) speed % 360));
-            float wave = (float) (0.5 + 0.5 * Math.sin(Math.toRadians(phase)));
-            return rainbow ? hsv(((phase % 360) + 360) % 360) : shade(base, .45f + .55f * wave);
+            double ang = (t % speed) / (double) speed * 2 * Math.PI * (reverse ? -1 : 1);
+            float wave = (float) (0.5 + 0.5 * Math.sin(ang));
+            return rainbow ? hsv((t / (speed / 360.0)) % 360) : shade(base, .4f + .6f * wave);
         }
         if (m >= 7 && m <= 9) { // NAPAS 1-3, makin besar nomor makin cepat
             int speed = (int) (1400 / ((m - 7) + 1));
             float b = (float) (0.3 + 0.7 * (0.5 + 0.5 * Math.sin(t / (double) speed * Math.PI)));
             return rainbow ? hsv((t / 20) % 360) : shade(base, b);
         }
-        if (m >= 10 && m <= 12) { // RIAK 1-3: beda redup dasarnya saat tidak ditekan
+        if (m >= 10 && m <= 12) { // RIAK 1-3: seluruh papan terang bareng saat ADA tombol ditekan
             float idle = 0.45f - (m - 10) * 0.15f; // RIAK 1 paling terang saat idle, RIAK 3 paling gelap
-            float b = down ? 1f : idle;
+            boolean anyDown = false;
+            for (boolean k : Vx.last) if (k) { anyDown = true; break; }
+            float b = anyDown ? 1f : idle;
             return rainbow ? hsv((t / 20) % 360) : shade(base, b);
         }
-        if (m == 13) { // KEDIP ACAK: tiap tombol berkedip dengan pola semu-acak sendiri
+        if (m == 13) { // KEDIP ACAK: satu-satunya mode yang beda tiap tombol
             long seed = code * 2654435761L;
             float phase = ((seed + t) % 1000) / 1000f;
             float b = phase < .5f ? phase * 2f : (1f - phase) * 2f;
