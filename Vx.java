@@ -40,11 +40,11 @@ public class Vx {
             public void run() {
                 boolean anyOn = false;
                 for (Board b : boards) if (b != null) anyOn = true;
-                if (!anyOn) { glowTicking = false; return; }
-                if (pref.getInt("glow", 0) == 0) {
-                    hue = (hue + 5) % 360;
-                    for (Board b : boards) if (b != null) b.invalidate();
-                }
+                boolean needTick = !pref.getBoolean("glowOff", false)
+                    && (pref.getInt("glow", 0) == 0 || Gerak.mode(ctx) != 0);
+                if (!anyOn || !needTick) { glowTicking = false; return; }
+                if (pref.getInt("glow", 0) == 0) hue = (hue + 5) % 360;
+                for (Board b : boards) if (b != null) b.invalidate();
                 h.postDelayed(this, 60);
             }
         });
@@ -75,10 +75,12 @@ public class Vx {
         h.post(new Runnable() {
             public void run() {
                 glowInfo.setText("Warna lampu: " + GLOW_NAME[pref.getInt("glow", 0)]
-                    + " (tekan Ctrl+ESC di keyboard asli, EDITOR harus aktif, untuk ganti)");
+                    + (pref.getBoolean("glowOff", false) ? " (MATI)" : "")
+                    + "\nEDITOR harus aktif — ESC: ganti warna, Ctrl+ESC: mati/hidup");
                 if (glowInfo.isAttachedToWindow()) h.postDelayed(this, 1000);
             }
         });
+        Gerak.menu(c, parent);
 
         TextView title = new TextView(c);
         title.setText("KEYBOARD SOUND");
@@ -227,13 +229,17 @@ public class Vx {
                     last[i] = now;
                     changed = true;
                 }
-                boolean ctrlDown = last[224] || last[228]; // Ctrl kiri atau kanan
-                if (!prevEsc && last[41] && ctrlDown) { // Ctrl+ESC baru ditekan
+                if (!prevEsc && last[41]) { // ESC baru ditekan
                     boolean anyEdit = false;
                     for (boolean e : edit) if (e) anyEdit = true;
                     if (anyEdit) {
-                        pref.edit().putInt("glow", (pref.getInt("glow", 0) + 1) % GLOW_NAME.length).apply();
-                        ensureGlowTick();
+                        boolean ctrlDown = last[224] || last[228]; // Ctrl kiri atau kanan
+                        if (ctrlDown) { // Ctrl+ESC: matikan/hidupkan lampu
+                            pref.edit().putBoolean("glowOff", !pref.getBoolean("glowOff", false)).apply();
+                        } else { // ESC saja: ganti ke warna berikutnya
+                            pref.edit().putInt("glow", (pref.getInt("glow", 0) + 1) % GLOW_NAME.length).apply();
+                            ensureGlowTick();
+                        }
                         changed = true;
                     }
                 }
@@ -411,7 +417,7 @@ public class Vx {
             p.setColor(caseColor);
             cv.drawRoundRect(0, 0, getWidth(), getHeight(), u * .4f, u * .4f, p);
             p.setTextAlign(Paint.Align.CENTER);
-            int glow = glowColor();
+            boolean lampOff = pref.getBoolean("glowOff", false);
             float y = u * .4f;
             for (int r = 0; r < rows.length; r++) {
                 float x = u * .5f;
@@ -425,11 +431,16 @@ public class Vx {
                         boolean accent = code == 41 || code == 40 || code == 44;
                         float d = down ? u * .10f : 0;
 
-                        // Lampu solid di bawah keycap (selalu penuh, lebih terang saat ditekan)
-                        p.setColor(glow);
-                        p.setAlpha(down ? 255 : 190);
-                        cv.drawRoundRect(x + u * .01f, y, x + w - u * .01f, y + u * 1.0f + d, u * .16f, u * .16f, p);
-                        p.setAlpha(255);
+                        // Lampu di bawah keycap: polos (glowColor) atau mengikuti pola GERAKAN,
+                        // mati total kalau lampOff. Tidak digambar sama sekali kalau mati.
+                        if (!lampOff) {
+                            int glow = Gerak.color(ctx, x, getWidth(), down);
+                            if (glow == -1) glow = glowColor();
+                            p.setColor(glow);
+                            p.setAlpha(down ? 255 : 190);
+                            cv.drawRoundRect(x + u * .01f, y, x + w - u * .01f, y + u * 1.0f + d, u * .16f, u * .16f, p);
+                            p.setAlpha(255);
+                        }
 
                         int keyColor, textColor;
                         if (L == 0) { // VORTEX MONO V2: hitam/putih biasa, tanpa tema tambahan
