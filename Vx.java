@@ -411,11 +411,16 @@ public class Vx {
             float u = getWidth() / (L == 2 ? 7f : 17f);
             p.setStyle(Paint.Style.FILL);
             // Case/body solid, tidak ada yang transparan
-            int caseColor = L == 0 ? (black ? 0xff17181a : 0xffdfe0de)
-                : L == 1 ? 0xff000000  /* ZIFRIEND F75: case hitam */
-                : 0xff000000;         /* SINGLE HAND: case hitam */
+            int caseColor = L == 0 ? (black ? 0xff17181a : 0xffdfe0de) : 0xff000000; /* L1/L2: dasar hitam */
             p.setColor(caseColor);
             cv.drawRoundRect(0, 0, getWidth(), getHeight(), u * .4f, u * .4f, p);
+            if (L == 1) { // ZIFRIEND F75: separuh kiri abu-abu, separuh kanan hitam
+                cv.save();
+                cv.clipRect(0, 0, getWidth() / 2f, getHeight());
+                p.setColor(0xff6b7075);
+                cv.drawRoundRect(0, 0, getWidth(), getHeight(), u * .4f, u * .4f, p);
+                cv.restore();
+            }
             p.setTextAlign(Paint.Align.CENTER);
             boolean lampOff = pref.getBoolean("glowOff", false);
             float y = u * .4f;
