@@ -434,7 +434,7 @@ public class Vx {
                         // Lampu di bawah keycap: polos (glowColor) atau mengikuti pola GERAKAN,
                         // mati total kalau lampOff. Tidak digambar sama sekali kalau mati.
                         if (!lampOff) {
-                            int glow = Gerak.color(ctx, x, getWidth(), down);
+                            int glow = Gerak.color(ctx, code, x, getWidth(), down);
                             if (glow == -1) glow = glowColor();
                             p.setColor(glow);
                             p.setAlpha(down ? 255 : 190);
