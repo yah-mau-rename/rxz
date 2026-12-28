@@ -8,40 +8,57 @@ import android.view.Gravity;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-// Pola GERAKAN lampu tambahan di luar warna solid yang sudah ada di Vx (RGB/Biru/Merah/dst).
-// Kalau warna yang sedang dipilih bukan RGB, pola ini memakai warna itu sebagai dasar
-// (terang/redupnya saja yang berubah, bukan huenya), jadi "pure" sesuai warna pilihan.
+// 13 pola GERAKAN lampu + "TANPA GERAKAN" (14 total). Kalau warna yang sedang dipilih di Vx
+// bukan RGB, pola ini memakai warna itu sebagai dasar (cuma terang/redupnya yang berubah,
+// bukan huenya) supaya tetap "pure" sesuai warna pilihan; kalau RGB, pola ikut berputar warna.
 public class Gerak {
-    static final String[] NAME = {"TANPA GERAKAN", "GELOMBANG", "NAPAS", "RIAK"};
+    static final String[] NAME = {
+        "TANPA GERAKAN",
+        "GELOMBANG 1", "GELOMBANG 2", "GELOMBANG 3",
+        "GELOMBANG BALIK 1", "GELOMBANG BALIK 2", "GELOMBANG BALIK 3",
+        "NAPAS 1", "NAPAS 2", "NAPAS 3",
+        "RIAK 1", "RIAK 2", "RIAK 3",
+        "KEDIP ACAK"
+    };
 
     static int mode(Context c) {
         return c.getSharedPreferences("rxz_vx", 0).getInt("gerak", 0);
     }
 
     // Kembalikan -1 kalau tidak ada pola aktif (Vx dipersilakan pakai warna biasa).
-    static int color(Context c, float keyX, float boardW, boolean down) {
+    static int color(Context c, int code, float keyX, float boardW, boolean down) {
         int m = mode(c);
         if (m == 0) return -1;
         int glowIdx = c.getSharedPreferences("rxz_vx", 0).getInt("glow", 0);
         boolean rainbow = glowIdx == 0;
         int base = rainbow ? 0 : Vx.GLOW[glowIdx];
         long t = android.os.SystemClock.uptimeMillis();
-        switch (m) {
-            case 1: { // GELOMBANG: terang/warna berjalan dari kiri ke kanan
-                float phase = (float) ((keyX / Math.max(1f, boardW)) * 360f - (t / 8.0 % 360));
-                float wave = (float) (0.5 + 0.5 * Math.sin(Math.toRadians(phase)));
-                return rainbow ? hsv(((phase % 360) + 360) % 360) : shade(base, .5f + .5f * wave);
-            }
-            case 2: { // NAPAS: seluruh papan meredup-terang pelan bersamaan
-                float b = (float) (0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t / 900.0)));
-                return rainbow ? hsv((t / 20) % 360) : shade(base, b);
-            }
-            case 3: { // RIAK: terang saat ditekan, meredup pelan sesudahnya
-                float b = down ? 1f : .3f;
-                return rainbow ? hsv((t / 20) % 360) : shade(base, b);
-            }
-            default: return -1;
+
+        if (m >= 1 && m <= 6) { // GELOMBANG 1-3 maju, BALIK 1-3 arah sebaliknya
+            boolean reverse = m > 3;
+            int speed = ((m - 1) % 3 + 1) * 6; // makin besar nomor, makin cepat
+            float dir = reverse ? -1f : 1f;
+            float phase = (float) ((keyX / Math.max(1f, boardW)) * 360f - dir * (t / (double) speed % 360));
+            float wave = (float) (0.5 + 0.5 * Math.sin(Math.toRadians(phase)));
+            return rainbow ? hsv(((phase % 360) + 360) % 360) : shade(base, .45f + .55f * wave);
         }
+        if (m >= 7 && m <= 9) { // NAPAS 1-3, makin besar nomor makin cepat
+            int speed = (int) (1400 / ((m - 7) + 1));
+            float b = (float) (0.3 + 0.7 * (0.5 + 0.5 * Math.sin(t / (double) speed * Math.PI)));
+            return rainbow ? hsv((t / 20) % 360) : shade(base, b);
+        }
+        if (m >= 10 && m <= 12) { // RIAK 1-3: beda redup dasarnya saat tidak ditekan
+            float idle = 0.45f - (m - 10) * 0.15f; // RIAK 1 paling terang saat idle, RIAK 3 paling gelap
+            float b = down ? 1f : idle;
+            return rainbow ? hsv((t / 20) % 360) : shade(base, b);
+        }
+        if (m == 13) { // KEDIP ACAK: tiap tombol berkedip dengan pola semu-acak sendiri
+            long seed = code * 2654435761L;
+            float phase = ((seed + t) % 1000) / 1000f;
+            float b = phase < .5f ? phase * 2f : (1f - phase) * 2f;
+            return rainbow ? hsv((seed + t / 10) % 360) : shade(base, .25f + .75f * b);
+        }
+        return -1;
     }
 
     static int hsv(float hue) { return Color.HSVToColor(new float[]{((hue % 360) + 360) % 360, .85f, 1f}); }
@@ -64,16 +81,20 @@ public class Gerak {
         title.setPadding(0, Vx.dp(14), 0, Vx.dp(10));
         parent.addView(title, new LinearLayout.LayoutParams(-1, -2));
 
-        LinearLayout grid = new LinearLayout(c);
         TextView[] b = new TextView[NAME.length];
+        LinearLayout row = null;
         for (int i = 0; i < NAME.length; i++) {
+            if (i % 4 == 0) {
+                row = new LinearLayout(c);
+                parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            }
             final int n = i;
             b[i] = new TextView(c);
             b[i].setText(NAME[i]);
-            b[i].setTextSize(11);
+            b[i].setTextSize(10);
             b[i].setTypeface(null, Typeface.BOLD);
             b[i].setGravity(Gravity.CENTER);
-            b[i].setPadding(Vx.dp(4), Vx.dp(10), Vx.dp(4), Vx.dp(10));
+            b[i].setPadding(Vx.dp(3), Vx.dp(9), Vx.dp(3), Vx.dp(9));
             b[i].setOnClickListener(v -> {
                 c.getSharedPreferences("rxz_vx", 0).edit().putInt("gerak", n).apply();
                 paint(b, c);
@@ -81,17 +102,16 @@ public class Gerak {
             });
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
             p.setMargins(Vx.dp(3), 0, Vx.dp(3), Vx.dp(6));
-            grid.addView(b[i], p);
+            row.addView(b[i], p);
         }
         paint(b, c);
-        parent.addView(grid, new LinearLayout.LayoutParams(-1, -2));
     }
 
     static void paint(TextView[] b, Context c) {
         int on = mode(c);
         for (int i = 0; i < b.length; i++) {
             GradientDrawable g = new GradientDrawable();
-            g.setCornerRadius(Vx.dp(14));
+            g.setCornerRadius(Vx.dp(12));
             g.setColor(i == on ? 0xffffffff : 0x33ffffff);
             g.setStroke(Vx.dp(1), 0xffffffff);
             b[i].setBackground(g);
